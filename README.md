@@ -208,8 +208,8 @@ Breaking this down, it does the following:
 ```
 usage: slate.py [-h] [-d DATA_LIST [DATA_LIST ...]] [-t {categorical,link}]
                 [-s {character,token,line,document}] [-c CONFIG_FILE] [-l LOG_PREFIX] [-ld]
-                [-sh] [-sl] [-sp] [-sm] [-r] [-o] [-ps] [-pf] [--do-not-show-linked]
-                [--alternate-comparisons]
+                [-sh] [-sl] [-sp] [-sm] [-m] [-r] [-o] [-ps] [-pf]
+                [--do-not-show-linked] [--alternate-comparisons]
                 [data ...]
 
 A tool for annotating text data.
@@ -234,6 +234,7 @@ optional arguments:
   -sl, --show-legend    Start with legend showing.
   -sp, --show-progress  Start with progress showing.
   -sm, --show-mark      Start with mark showing.
+  -m, --mouse           Allow items and spans to be selected with the mouse.
   -r, --readonly        Do not allow changes or save annotations.
   -o, --overwrite       If they exist already, read and overwrite output files.
   -ps, --prevent-self-links
@@ -312,6 +313,22 @@ Misc                        | Normal | <kbd>#</kbd>                             
 &nbsp;                      | Normal | <kbd>></kbd> then <kbd>p</kbd>                  | toggle showing progress through files
 &nbsp;                      | Normal | <kbd>></kbd> then <kbd>l</kbd>                  | toggle showing legend for labels
 &nbsp;                      | Normal | <kbd>></kbd> then <kbd>m</kbd>                  | toggle showing the mark on the current item
+
+### Mouse
+
+Run with `-m` / `--mouse` to also be able to select text with the mouse:
+
+Action                                | Affect
+------------------------------------- | ----------------------------
+Click on an item                      | select that item
+Press on an item and drag to another  | select everything from the first item to the second, updating as the mouse moves
+
+The mouse only changes what is selected.
+Labels are assigned with the keyboard as usual, e.g., drag over a span and then type <kbd>Space</kbd> then <kbd>a</kbd>.
+
+A few notes:
+- While slate is running with this option, your terminal's own mouse actions (e.g. selecting text to copy) are not available. In most terminals, holding <kbd>Shift</kbd> while dragging will still select text.
+- In tmux, mouse support needs to be turned on (`set -g mouse on`).
 
 ### Misc
 
@@ -441,7 +458,7 @@ If you find a bug in the code, please submit an issue, or even better, a pull re
 Here are some possible improvements:
 - Improve adjudication mode for NER
 - Make a tool to help create data list files
-- Allow mouse input, e.g., with "getmouse()" and some sort of event loop to get both mouse and keyboard
+- Extend mouse input beyond selection, e.g., scrolling and assigning labels
 - Check keys with "has_key()" so that we can do modifier keys more cleaning
 - Change how ncurses is used to be more idiomatic and clean
 - Expand the range of colours that can be used
