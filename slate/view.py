@@ -33,6 +33,11 @@ class View(object):
 
         self.last_moved_pos = cursor
 
+        # Where each character was drawn in the last render, used to work out
+        # what a mouse position refers to.
+        # Maps row -> [(column, (line, token, character))]
+        self.screen_map = {}
+
         if self.config.annotation_type == 'categorical':
             for label, info in self.config.labels.items():
                 self.legend.append(("{} {}".format(label, "+".join(info[0])), label))
@@ -186,6 +191,28 @@ class View(object):
     def put_cursor_beside_link(self):
         self.cursor = self.linking_pos.edited('previous')
 
+    def position_at(self, row, column):
+        """Get the item shown at a screen position.
+
+        If nothing was drawn exactly there, the nearest item in the same row
+        is used (e.g. for the space between tokens, or past the end of a
+        line). Returns None when the row contains no text.
+        """
+        if self.config.annotation == 'document':
+            return None
+        cells = self.screen_map.get(row)
+        if not cells:
+            return None
+        _, pos = min(cells, key=lambda cell: abs(cell[0] - column))
+        length = {'character': 3, 'token': 2, 'line': 1}[self.config.annotation]
+        return Span(self.config.annotation, self.datum.doc, pos[:length])
+
+    def select(self, span):
+        """Make the given span the current item (if that is allowed)."""
+        if self._check_move_allowed(False, span):
+            self.cursor = span
+            self.last_moved_pos = span
+
     def marking_to_color(self, marking):
         name = DEFAULT_COLOR
         modifier = curses.A_BOLD
@@ -331,6 +358,8 @@ class View(object):
                         if (line_no, token_no, char_no) in markings:
                             mark = markings[line_no, token_no, char_no]
                         color = self.marking_to_color(mark)
+                        self.screen_map.setdefault(row, []).append(
+                                (column, (line_no, token_no, char_no)))
                         try:
                             self.window.addstr(row, column, char, color)
                         except _curses.error as e:
@@ -357,6 +386,7 @@ class View(object):
 
     def render(self, current_search, current_typing):
         height, width = self.window.getmaxyx()
+        self.screen_map = {}
 
 ###        logging.debug("Render with '{}' and '{}'".format(current_search, current_typing))
         if self.show_help:

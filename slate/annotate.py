@@ -9,6 +9,11 @@ from .data import *
 from .config import *
 from .view import *
 
+# Sent to xterm style terminals to have them report (or stop reporting) the
+# mouse moving while a button is held down
+MOUSE_DRAG_REPORTING_ON = '\033[?1002h'
+MOUSE_DRAG_REPORTING_OFF = '\033[?1002l'
+
 class Annotator(object):
     def __init__(self, config, filenames, current_mode, args):
         self.current_mode = current_mode
@@ -23,6 +28,10 @@ class Annotator(object):
         self.window = None
         self.config = config
         self.args = args
+        # The item the mouse button was pressed on, used to select a span
+        # when the mouse is dragged somewhere else
+        self.mouse_anchor = None
+        self.mouse_drag_reporting = False
         self.action_to_function = {
             'delete-query-char': self.delete_typing_char,
             'leave-query-mode': self.leave_typing_mode,
@@ -307,6 +316,54 @@ class Annotator(object):
             self.view.search(None, direction, num, jump, link)
 
 
+    def handle_mouse(self):
+        # Always read the event, so it does not sit in the queue
+        try:
+            _, column, row, _, state = curses.getmouse()
+        except curses.error:
+            return
+        logging.debug("Mouse state {} at row {} column {}".format(state, row, column))
+
+        if self.current_mode[-1] == 'no_file':
+            return
+
+        span = self.view.position_at(row, column)
+        pressed = state & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED)
+        moved = state & curses.REPORT_MOUSE_POSITION
+        if state & curses.BUTTON1_RELEASED:
+            # The end of a drag
+            self.select_from_mouse_anchor(span)
+            self.mouse_anchor = None
+        elif pressed and not moved:
+            # Select the item under the mouse
+            if span is not None:
+                self.view.select(span)
+            # Remember it as the start of a possible drag (a click is a press
+            # and release in one, so no drag follows it)
+            self.mouse_anchor = None
+            if state & curses.BUTTON1_PRESSED:
+                self.mouse_anchor = span
+        else:
+            # The mouse moved with the button held down. Depending on the
+            # version of curses this has either the position flag or no flags
+            self.select_from_mouse_anchor(span)
+
+    def select_from_mouse_anchor(self, span):
+        """Select everything from where the mouse was pressed to span."""
+        anchor = self.mouse_anchor
+        if anchor is None or span is None or anchor.doc is not span.doc:
+            return
+        start = min(anchor.start, span.start)
+        end = max(anchor.start, span.start)
+        self.view.select(Span(self.config.annotation, self.datum.doc, (start, end)))
+
+    def stop_mouse_drag_reporting(self):
+        # Called once curses has finished, as it does not know to do this
+        if self.mouse_drag_reporting:
+            self.mouse_drag_reporting = False
+            sys.stdout.write(MOUSE_DRAG_REPORTING_OFF)
+            sys.stdout.flush()
+
     def input_to_symbol(self, num):
         if num in key_to_symbol:
             return key_to_symbol[num]
@@ -328,6 +385,26 @@ class Annotator(object):
 
         # No blinking cursor
         curses.curs_set(0)
+
+        # Have mouse events arrive through getch(), alongside the keys
+        if self.args.mouse:
+            available, _ = curses.mousemask(
+                    curses.BUTTON1_PRESSED |
+                    curses.BUTTON1_RELEASED |
+                    curses.BUTTON1_CLICKED |
+                    curses.REPORT_MOUSE_POSITION)
+            # Do not wait to see if a press and release form a click, so
+            # that both ends of a drag are reported
+            curses.mouseinterval(0)
+            if available == 0:
+                logging.warning("This terminal does not report mouse events")
+            # For xterm style terminals, ncurses only asks for presses and
+            # releases. Also ask for movement while a button is held, so the
+            # selection can be shown during a drag.
+            if curses.tigetstr('kmous'):
+                self.mouse_drag_reporting = True
+                sys.stdout.write(MOUSE_DRAG_REPORTING_ON)
+                sys.stdout.flush()
 
         self.cfilename = 0
         self.filename, start_pos, output_file, annotation_files = self.filenames[self.cfilename]
@@ -361,6 +438,15 @@ class Annotator(object):
 
             # Get input
             ch = self.window.getch()
+            if ch == curses.KEY_MOUSE:
+                self.handle_mouse()
+                # Using the mouse abandons any partly typed command
+                user_input = []
+                self.current_num = None
+                # Erase rather than clear, so that only what changed is
+                # redrawn (there are many of these events during a drag)
+                self.window.erase()
+                continue
             next_user_input = self.input_to_symbol(ch)
             logging.debug("Input {} converted to {} in mode {}".format(ch, next_user_input, self.current_mode))
             user_input.append(next_user_input)
@@ -455,6 +541,10 @@ def main():
             action='store_true',
             help='Start with mark showing.')
 
+    parser.add_argument('-m', '--mouse',
+            action='store_true',
+            help='Allow items and spans to be selected with the mouse.')
+
     parser.add_argument('-r', '--readonly',
             action='store_true',
             help='Do not allow changes or save annotations.')
@@ -532,4 +622,7 @@ def main():
 
     ### Start interface
     annotator = Annotator(config, filenames, current_mode, args)
-    curses.wrapper(ext_annotate, annotator)
+    try:
+        curses.wrapper(ext_annotate, annotator)
+    finally:
+        annotator.stop_mouse_drag_reporting()
